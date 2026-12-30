@@ -15,6 +15,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import metaskill_check as checker  # noqa: E402
 import metaskill_init as initializer  # noqa: E402
+import metaskill_reverse as reverser  # noqa: E402
 
 
 def run_check(
@@ -251,6 +252,77 @@ class MetaSkillTests(unittest.TestCase):
             self.assertEqual(rc, 0, out)
             self.assertIn("1000 file(s) 1:1 matched, 1890 import edge(s) verified", out)
             self.assertLess(elapsed, 3.0, f"1,000-module check took too long: {elapsed:.2f}s")
+
+    def test_reverse_legacy_codebase_audit_symbols_cycles_and_progress(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for d in ("core", "svc", "api", "misc"):
+                (root / "src" / d).mkdir(parents=True)
+
+            # Core hub module (depended on by 2 modules)
+            (root / "src" / "core" / "db.py").write_text(
+                '"""Database connection helper."""\nclass Database:\n    pass\ndef get_conn():\n    return Database()\n',
+                encoding="utf-8",
+            )
+            # Circular dependency: svc/a <-> svc/b, both depend on core/db
+            (root / "src" / "svc" / "a.py").write_text(
+                "from core.db import get_conn\nfrom svc.b import helper_b\ndef run_a():\n    return helper_b()\n",
+                encoding="utf-8",
+            )
+            (root / "src" / "svc" / "b.py").write_text(
+                "from core.db import get_conn\nfrom svc.a import run_a\ndef helper_b():\n    return 1\n",
+                encoding="utf-8",
+            )
+            # Entry point (TypeScript)
+            (root / "src" / "api" / "handler.ts").write_text(
+                "import { run_a } from '../svc/a';\nexport function handleRequest() { return run_a(); }\n",
+                encoding="utf-8",
+            )
+            # Isolated module
+            (root / "src" / "misc" / "orphan.py").write_text("def unused():\n    return 0\n", encoding="utf-8")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc_rev = reverser.reverse_project(root, project_name="LegacyCRM", code_root_rel="src")
+            self.assertEqual(rc_rev, 0)
+            rev_out = buf.getvalue()
+            self.assertIn("Files reversed : 5", rev_out)
+            self.assertIn("Cycles found   : 1", rev_out)
+
+            # Check generated SKILL.md audit report
+            skill_text = (root / ".meta-skill" / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("循环依赖**：1 处", skill_text)
+            self.assertIn("svc/a -> svc/b -> svc/a", skill_text)
+            self.assertIn("`core/db`（被 2 处依赖）", skill_text)
+            self.assertIn("`api/handler`", skill_text)
+            self.assertIn("`misc/orphan`", skill_text)
+
+            # Check leaf .md static symbols & used_by
+            db_md = (root / ".meta-skill" / "core" / "db.md").read_text(encoding="utf-8")
+            self.assertIn("`class Database`", db_md)
+            self.assertIn("`def get_conn()`", db_md)
+            self.assertIn("Database connection helper.", db_md)
+            self.assertIn("`svc/a`、`svc/b`", db_md)
+
+            # Progress tracking before and after enriching 1 module
+            pbuf1 = io.StringIO()
+            with redirect_stdout(pbuf1):
+                reverser.report_progress(root)
+            self.assertIn("0/5 module(s) enriched, 5 pending", pbuf1.getvalue())
+
+            (root / ".meta-skill" / "core" / "db.md").write_text(
+                db_md.replace("[AUTO-SCANNED]", "[VERIFIED]").replace(reverser.TODO_MARKER, ""),
+                encoding="utf-8",
+            )
+            pbuf2 = io.StringIO()
+            with redirect_stdout(pbuf2):
+                reverser.report_progress(root)
+            self.assertIn("1/5 module(s) enriched, 4 pending", pbuf2.getvalue())
+
+            # Reversed project MUST immediately pass strict metaskill_check!
+            rc_chk, out_chk = run_check(root)
+            self.assertEqual(rc_chk, 0, out_chk)
+            self.assertIn("5 file(s) 1:1 matched, 5 import edge(s) verified", out_chk)
 
 
 if __name__ == "__main__":

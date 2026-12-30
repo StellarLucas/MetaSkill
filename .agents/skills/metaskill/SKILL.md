@@ -45,7 +45,22 @@ description: 交互式项目治理元技能（Meta-Skill）。接收目标项目
    # 老项目扫描接管
    python3 scripts/metaskill_init.py "<project_dir>" --code-root "src" --scan
    ```
-2. **多语言 / 大型 Monorepo（多工作区）**：
+2. **老项目逆向工程（Reverse Engineering，推荐用于接手陌生/历史仓库）**：
+   先运行逆向扫描脚本，零幻觉提取公开符号、双向依赖（`depends_on` + `used_by`）、循环依赖/核心枢纽体检报告与自底向上拓扑顺序：
+   ```bash
+   # 单代码根老项目逆向
+   python3 scripts/metaskill_reverse.py "<project_dir>" --name "<项目名>" --code-root "src"
+
+   # 多语言 Monorepo 按工作区逆向
+   python3 scripts/metaskill_reverse.py "<project_dir>" --name "<项目名>" --workspace frontend --code-root frontend/src
+   python3 scripts/metaskill_reverse.py "<project_dir>" --name "<项目名>" --workspace backend --code-root backend/internal
+
+   # 查看尚未完成语义补全的进度（支持大项目分批断点续跑）
+   python3 scripts/metaskill_reverse.py "<project_dir>" --progress
+   ```
+   然后按 `SKILL.md` 生成的 **Layer 0 → Layer N 拓扑顺序**，分批阅读真实源码，将每个 `.md` 中的 `<!-- TODO:REVERSE -->` 替换为清晰易懂的业务职责、数据流、边界与历史坑点，并将 `[AUTO-SCANNED]` 改为 `[VERIFIED]`；最后从顶层入口往下串联核心端到端主链路，沉淀到 `.meta-skill/flows/`。
+
+3. **多语言 / 大型 Monorepo（多工作区初始化）**：
    按子系统逐个注册并初始化（或扫描）：
    ```bash
    python3 scripts/metaskill_init.py "<project_dir>" --name "<项目名>" --workspace frontend --code-root frontend/src --scan

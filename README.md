@@ -81,16 +81,20 @@ python3 scripts/metaskill_check.py examples/mini-shop
 MetaSkill check passed: 5 file(s) 1:1 matched, 6 import edge(s) verified, 0 structural/dependency violation(s).
 ```
 
-### 2. 初始化单根项目或多语言 Monorepo
+### 2. 初始化新项目、老项目逆向或多语言 Monorepo
 
 ```bash
-# 单代码根：初始化或扫描接管
-python3 scripts/metaskill_init.py /path/to/app --name "MyApp" --code-root src --scan
+# 单代码根：初始化新项目
+python3 scripts/metaskill_init.py /path/to/app --name "MyApp" --code-root src
 
-# 多语言 Monorepo：按工作区逐个注册并扫描
-python3 scripts/metaskill_init.py /path/to/mono --name "MonoPlatform" --workspace frontend --code-root frontend/src --scan
-python3 scripts/metaskill_init.py /path/to/mono --name "MonoPlatform" --workspace backend --code-root backend/internal --scan
-python3 scripts/metaskill_init.py /path/to/mono --name "MonoPlatform" --workspace ai-service --code-root ai-service/app --scan
+# 老项目逆向：提取公开符号、双向依赖（depends_on/used_by）、循环依赖/枢纽体检与拓扑阅读顺序
+python3 scripts/metaskill_reverse.py /path/to/legacy-repo --name "LegacyApp" --code-root src
+python3 scripts/metaskill_reverse.py /path/to/legacy-repo --progress
+
+# 多语言 Monorepo：按工作区逐个注册并逆向
+python3 scripts/metaskill_reverse.py /path/to/mono --name "MonoPlatform" --workspace frontend --code-root frontend/src
+python3 scripts/metaskill_reverse.py /path/to/mono --name "MonoPlatform" --workspace backend --code-root backend/internal
+python3 scripts/metaskill_reverse.py /path/to/mono --name "MonoPlatform" --workspace ai-service --code-root ai-service/app
 
 # 全量校验 / 单工作区校验 / 仅校验 git 变动文件
 python3 scripts/metaskill_check.py /path/to/mono
@@ -98,7 +102,7 @@ python3 scripts/metaskill_check.py /path/to/mono --workspace frontend
 python3 scripts/metaskill_check.py /path/to/mono --changed
 ```
 
-### 3. 运行自动化测试（含千级模块性能压测）
+### 3. 运行自动化测试（含老项目逆向与千级模块性能压测）
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -110,8 +114,8 @@ python3 -m unittest discover -s tests -v
 
 - `.agents/skills/metaskill/SKILL.md`：MetaSkill 元技能本体，供 Coding Agent 加载执行。
 - `scripts/metaskill_init.py`：零依赖单根/多工作区初始化与 `--scan` 扫描脚本。
+- `scripts/metaskill_reverse.py`：零依赖老项目逆向脚本（公开符号提取、双向依赖 `used_by`、循环依赖与枢纽体检、自底向上拓扑排序、断点续跑 `--progress`）。
 - `scripts/metaskill_check.py`：零依赖严格 1:1（Default-Deny）、多工作区与 $O(1)$ 多语言依赖校验脚本。
 - `templates/`：起步三件套模板（`SKILL.md`、`module.md`、`flow.md`）。
 - `examples/mini-shop/`：包含 `.meta-skill/` 与 `src/` 的最小可运行同构示例。
-- `tests/test_metaskill.py`：覆盖正向、防藏代码、多工作区 Monorepo、伴生文件、主流多语言与千级模块性能的自动化测试。
-# MetaSkill
+- `tests/test_metaskill.py`：覆盖正向、防藏代码、老项目逆向、多工作区 Monorepo、伴生文件、主流多语言与千级模块性能的自动化测试。
