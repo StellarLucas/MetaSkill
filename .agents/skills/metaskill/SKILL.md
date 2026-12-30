@@ -1,6 +1,6 @@
 ---
 name: metaskill
-description: 交互式项目治理元技能（Meta-Skill）。接收目标项目目录（project_dir），支持单代码根与多语言大型 Monorepo 分层多工作区，强制每份末级 .md 顶部声明 YAML Frontmatter（id / code_dir / files / depends_on / used_by / exports / status / summary）显式绑定真实代码文件，采用 Default-Deny 强校验与老项目逆向工程能力。
+description: 当用户需要全新创建软件项目、通过对话沟通增量调整或重构现有项目需求与实现逻辑、逆向分析已有/老项目代码并生成可读的架构与模块说明书，或在 Vibe Coding 开发中强制保持项目文字规格（.meta-skill/）与真实代码目录严格 1:1 映射与依赖边界校验时使用本技能（支持单代码根与多语言大型 Monorepo）。不适用于一次性小脚本编写、纯代码语法问答或与软件项目目录无关的普通文本编辑。
 ---
 
 # MetaSkill · 项目治理元技能
