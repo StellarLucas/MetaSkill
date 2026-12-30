@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Initialize or adopt a single-root or multi-workspace project with strict 1:1 MetaSkill trees."""
+"""Initialize or adopt a single-root or multi-workspace project with Frontmatter-contracted MetaSkill trees."""
 from __future__ import annotations
 
 import argparse
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -15,7 +16,7 @@ def render_skill_md(project_name: str, code_root_rel: str, deps_map: dict[str, l
     lines = [
         "---",
         f"name: {slug}-meta-skill",
-        f"description: {project_name} 的项目级 MetaSkill 总纲（文字描述版），与 {code_root_rel}/ 代码文件严格 1:1 同构。",
+        f"description: {project_name} 的项目级 MetaSkill 总纲（文字描述版），与 {code_root_rel}/ 代码文件严格同构。",
         f"code_root: {code_root_rel}",
         "skill_root: .meta-skill",
         "ignored_paths: tests, scripts, docs",
@@ -27,10 +28,9 @@ def render_skill_md(project_name: str, code_root_rel: str, deps_map: dict[str, l
         "- **目标**：说明系统解决的核心问题。",
         "- **非目标**：明确当前阶段不做什么，防止过度设计。",
         "",
-        "## 2. 严格 1:1 同构规则（Default-Deny）",
-        f"- `{code_root_rel}/` 下的每一个真实代码文件都必须与对应 `.md` 文件严格一一对应，不多不少。",
-        "- 禁止在 `_` 前缀文件、入口文件、非空 `__init__.py` 或代码目录外隐藏业务逻辑。",
-        "- 合法伴生文件（如 `.h`/`.cpp`、`.tsx`/`.css`）共享同一份 `.md`；跨语言同名冲突仍会被拦截。",
+        "## 2. 严格 Frontmatter 显式所有权规则（Default-Deny）",
+        f"- 每份末级 `.md` 顶部必须通过 YAML Frontmatter 显式声明 `id`、`code_dir`、`files` 与 `depends_on`。",
+        f"- `{code_root_rel}/` 下的每一个真实代码文件都必须被唯一一份 `.md` 的 `files` 列表认领，不多不少。",
         "- 任何需求变更或逻辑调整，必须先更新本文件及对应末级 `.md`（文字描述版），确认后再修改代码。",
         "",
         "## 3. 模块依赖白名单（机器可读，供 metaskill_check.py 校验）",
@@ -86,25 +86,47 @@ def render_root_workspaces_md(project_name: str, workspaces: dict[str, dict[str,
     return "\n".join(lines)
 
 
-def render_module_md(mod_id: str, code_paths: list[Path], project_root: Path, deps: list[str]) -> str:
-    domain = mod_id.split("/")[0] if "/" in mod_id else "root"
-    rel_paths = "、".join(f"`{p.relative_to(project_root).as_posix()}`" for p in code_paths)
-    deps_str = "、".join(f"`{d}`" for d in deps) if deps else "无"
-    return (
-        f"# {mod_id}\n\n"
-        f"- **对应代码文件**：{rel_paths}\n"
-        f"- **所属域**：`{domain}`\n"
-        f"- **允许依赖**：{deps_str}\n\n"
-        "## 1. 要实现的功能\n"
-        "- （待补充）写清本文件负责的核心职责与对外暴露的函数/类/接口。\n\n"
-        "## 2. 功能边界（严禁越界）\n"
-        "- **只负责**：本文件拥有的数据与状态。\n"
-        "- **禁止做**：严禁直接修改其他模块状态或引入白名单外依赖。\n\n"
-        "## 3. 失败处理与不变量\n"
-        "- （待补充）写清异常输入、空值、幂等或超时处理。\n\n"
-        "## 4. 验收标准\n"
-        "- （待补充）列出 2–4 条可验证的验收点。\n"
-    )
+def render_module_md(
+    mod_id: str,
+    code_root_rel: str,
+    code_paths: list[Path],
+    deps: list[str],
+    used_by: list[str] | None = None,
+) -> str:
+    parent_rel = posixpath.dirname(mod_id)
+    code_dir = f"{code_root_rel}/{parent_rel}" if parent_rel else code_root_rel
+    file_names = [p.name for p in code_paths]
+    used_by = used_by or []
+
+    fm_lines = [
+        "---",
+        f"id: {mod_id}",
+        f"code_dir: {code_dir}",
+        f"files: [{', '.join(file_names)}]",
+        f"depends_on: [{', '.join(deps)}]",
+        f"used_by: [{', '.join(used_by)}]",
+        "exports: []",
+        "status: draft",
+        "summary: （待补充）用一句话说明本模块职责",
+        "---",
+        "",
+        f"# {mod_id}",
+        "",
+        "## 1. 要实现的功能",
+        "- （待补充）写清本模块负责的核心职责与对外暴露的函数/类/接口。",
+        "",
+        "## 2. 功能边界（严禁越界）",
+        "- **只负责**：本模块拥有的数据与状态。",
+        "- **禁止做**：严禁直接修改其他模块状态或引入白名单外依赖。",
+        "",
+        "## 3. 失败处理与不变量",
+        "- （待补充）写清异常输入、空值、幂等或超时处理。",
+        "",
+        "## 4. 验收标准",
+        "- （待补充）列出 2–4 条可验证的验收点。",
+        "",
+    ]
+    return "\n".join(fm_lines)
 
 
 def _upsert_root_workspace(root_skill_md: Path, project_name: str, ws_name: str, code_root_rel: str) -> None:
@@ -161,6 +183,7 @@ def init_project(
     use_scan = scan or bool(discovered)
 
     deps_map: dict[str, list[str]] = {}
+    used_by_map: dict[str, list[str]] = {m: [] for m in discovered}
     created_modules = 0
 
     if use_scan and discovered:
@@ -172,11 +195,19 @@ def init_project(
             found_deps.discard(mod_id)
             deps_map[mod_id] = sorted(found_deps)
 
+        for mod_id, deps in deps_map.items():
+            for dep in deps:
+                if dep in used_by_map:
+                    used_by_map[dep].append(mod_id)
+        for mod_id in used_by_map:
+            used_by_map[mod_id].sort()
+
+        for mod_id, paths in sorted(discovered.items()):
             mod_md = target_skill_dir / f"{mod_id}.md"
             mod_md.parent.mkdir(parents=True, exist_ok=True)
             if not mod_md.exists() or force:
                 mod_md.write_text(
-                    render_module_md(mod_id, paths, project_root, deps_map[mod_id]),
+                    render_module_md(mod_id, code_root_rel, paths, deps_map[mod_id], used_by_map[mod_id]),
                     encoding="utf-8",
                 )
                 created_modules += 1
@@ -196,7 +227,7 @@ def init_project(
         f"  - Skill root : {target_skill_dir}\n"
         f"  - Code root  : {code_root}\n"
         f"  - SKILL.md   : {skill_md_status}\n"
-        f"  - Files      : {len(deps_map)} discovered, {created_modules} .md stub(s) created"
+        f"  - Modules    : {len(deps_map)} discovered, {created_modules} .md stub(s) created"
     )
     if scan_errors:
         print("  - Warnings during scan:")
@@ -207,7 +238,7 @@ def init_project(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Initialize strict 1:1 single-root or multi-workspace MetaSkill directories."
+        description="Initialize Frontmatter-contracted single-root or multi-workspace MetaSkill directories."
     )
     parser.add_argument("project_dir", type=Path, help="Target project directory path")
     parser.add_argument("--name", default=None, help="Human-readable project name (defaults to directory name)")

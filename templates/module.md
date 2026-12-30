@@ -1,9 +1,15 @@
-# 模块名称（例如：trades/payment）
+---
+id: trades/payment
+code_dir: src/trades
+files: [payment.py]
+depends_on: [trades/order, system/config]
+used_by: []
+exports: [pay_order]
+status: draft
+summary: "处理订单支付与状态确认"
+---
 
-- **对应代码路径**：`src/trades/payment.py`（复杂模块可收敛为同名目录 `src/trades/payment/`）
-- **所属域**：`trades`
-- **允许依赖**：`trades/order`、`system/config`
-- **内部私有文件**（可选，仅目录模块填写）：如 `helpers.py`、`types.ts`
+# trades/payment
 
 ## 1. 要实现的功能
 - 用简洁清单写清本模块负责的核心功能与对外暴露的函数/接口。

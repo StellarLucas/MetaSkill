@@ -53,12 +53,30 @@
 │       └── SKILL.md             ← 仅维护 AI 服务内部依赖白名单
 ```
 
-### 3. Default-Deny 防 AI 藏代码与伴生文件机制
+### 3. YAML Frontmatter 显式所有权与 Default-Deny 防藏代码
 
-- **全文件纳管**：`<code_root>/` 下任何非构建垃圾文件都必须有对应 `.md`，不再自动豁免 `_` 前缀或入口文件（`main.py`/`index.ts`）。
-- **胶水文件防塞逻辑**：`__init__.py`（AST 校验）和 `mod.rs` 仅在为空或纯 re-export 时免建 `.md`；塞入任何业务逻辑直接报 `[GLUE FILE HAS LOGIC]`。
-- **合法伴生文件**：C/C++（`.h/.hpp` + `.c/.cpp`）与前端组件样式（`.tsx/.jsx/.vue/.svelte` + `.css/.scss/.less/.module.css`）共享同一份 `.md`；跨语言同名冲突仍报 `[AMBIGUOUS MODULE]`。纯静态媒体资源可通过 `SKILL.md` frontmatter 的 `asset_exts` / `asset_dirs` 声明。
-- **防逃逸与空目录**：拦截所有落在声明 `code_root` 与 `ignored_paths` 之外的野生源码文件（`[ESCAPED CODE OUTSIDE CODE_ROOT]`）及空目录（`[EMPTY DIR]`）。
+每份末级 `.md` 顶部必须携带 YAML Frontmatter，显式声明它管辖的共同代码目录与全部代码文件名：
+
+```yaml
+---
+id: trades/payment
+code_dir: src/trades
+files: [payment.py, payment_helpers.py]
+depends_on: [trades/order, system/config]
+used_by: []
+exports: [pay_order]
+status: verified
+summary: "处理订单支付与状态确认"
+---
+```
+
+`scripts/metaskill_check.py` 对此执行 6 项强校验：
+- **路径同构与存在性**：`id` 与 `code_dir` 必须与 `.md` 目录严格一致；`files` 中每个文件名必须真实存在。
+- **唯一所有权**：同一个真实代码文件严禁被两份 `.md` 重复认领（`[DUPLICATE OWNERSHIP]`）。
+- **Default-Deny 全覆盖**：`<code_root>/` 下所有非垃圾文件都必须被某份 `.md` 的 `files` 认领，否则报 `[UNREGISTERED FILE]`；纯空/纯 re-export 的 `__init__.py`、`mod.rs` 除外，塞入逻辑即报 `[GLUE FILE HAS LOGIC]`。
+- **双向依赖一致**：末级 `.md` 的 `depends_on` 必须与 `SKILL.md` 的 `# metaskill-deps` 一致，且源码真实 `import` 不得越界。
+- **防逃逸与空目录**：拦截 `<code_root>` 外的野生源码文件（`[ESCAPED CODE OUTSIDE CODE_ROOT]`）及空目录。
+- **严格模式（`--strict`）**：额外核对所有模块 `status: verified` 且 `exports` 声明的公开符号在源码中真实存在。
 
 ### 4. 主流多语言支持与高性能（零第三方依赖）
 

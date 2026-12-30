@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Zero-dependency legacy codebase reverse-engineering tool for MetaSkill.
 
-Builds a strict 1:1 .meta-skill/ tree enriched with static facts:
-- Public symbols (classes, functions, exported APIs) & line counts
-- Bidirectional dependencies (depends_on + used_by)
+Generates a strict Frontmatter-contracted .meta-skill/ tree enriched with static facts:
+- YAML Frontmatter (id, code_dir, files, depends_on, used_by, exports, status, summary)
+- Public symbols & line counts
 - Architecture health audit (circular dependencies, hub hotspots, entry points, isolated files)
 - Bottom-up topological reading order for humans & Coding Agents
-- Progress tracking (--progress) for resumable batch semantic enrichment
+- Progress tracking (--progress) based on frontmatter status
 """
 from __future__ import annotations
 
 import argparse
 import ast
+import posixpath
 import re
 import sys
 from collections import defaultdict, deque
@@ -22,6 +23,7 @@ from metaskill_check import (
     _strip_c_style_comments,
     collect_code_modules,
     extract_imports,
+    parse_module_frontmatter,
 )
 from metaskill_init import _upsert_root_workspace
 
@@ -130,14 +132,12 @@ def extract_file_facts(paths: list[Path]) -> dict[str, object]:
         elif ext in {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}:
             symbols.extend(_extract_c_cpp_symbols(text))
 
-    # Deduplicate preserving order
     dedup_syms = list(dict.fromkeys(symbols))
     return {"lines": total_lines, "symbols": dedup_syms, "doc": doc_summary}
 
 
 def find_cycles(deps_map: dict[str, list[str]]) -> list[list[str]]:
-    """Find elementary directed cycles using DFS (canonicalized to avoid duplicates)."""
-    state: dict[str, int] = {}  # 0=unvisited, 1=visiting, 2=done
+    state: dict[str, int] = {}
     stack: list[str] = []
     seen_canonical: set[tuple[str, ...]] = set()
     cycles: list[list[str]] = []
@@ -168,7 +168,6 @@ def find_cycles(deps_map: dict[str, list[str]]) -> list[list[str]]:
 
 
 def compute_topological_layers(deps_map: dict[str, list[str]]) -> tuple[list[list[str]], list[str]]:
-    """Return (bottom_up_layers, cyclic_remaining) where Layer 0 has zero outgoing deps."""
     out_degree: dict[str, int] = {m: 0 for m in deps_map}
     rev_graph: dict[str, list[str]] = defaultdict(list)
 
@@ -197,21 +196,36 @@ def compute_topological_layers(deps_map: dict[str, list[str]]) -> tuple[list[lis
     return layers, remaining
 
 
+def _yaml_quote(text: str) -> str:
+    clean = text.replace('"', "'").replace("\n", " ").strip()
+    return f'"{clean}"'
+
+
 def render_reversed_module_md(
     mod_id: str,
+    code_root_rel: str,
     code_paths: list[Path],
-    project_root: Path,
     deps: list[str],
     used_by: list[str],
     facts: dict[str, object],
 ) -> str:
-    domain = mod_id.split("/")[0] if "/" in mod_id else "root"
-    rel_paths = "、".join(f"`{p.relative_to(project_root).as_posix()}`" for p in code_paths)
-    deps_str = "、".join(f"`{d}`" for d in deps) if deps else "无"
-    used_by_str = "、".join(f"`{u}`" for u in used_by) if used_by else "无（顶层入口或独立模块）"
+    parent_rel = posixpath.dirname(mod_id)
+    code_dir = f"{code_root_rel}/{parent_rel}" if parent_rel else code_root_rel
+    file_names = [p.name for p in code_paths]
     lines_cnt = facts["lines"]
     symbols: list[str] = facts["symbols"]  # type: ignore[assignment]
     doc = str(facts["doc"])
+    used_by_str = "、".join(f"`{u}`" for u in used_by) if used_by else "无（顶层入口或独立模块）"
+
+    # Extract concise identifier names for frontmatter exports (up to 12)
+    export_names: list[str] = []
+    for sym in symbols[:12]:
+        ident = re.sub(r"^(?:async\s+)?(?:def|class|fn|func|const|type|pub\s+\w+|struct|interface|enum|record)\s+", "", sym)
+        ident = ident.rstrip("()").split()[0] if ident.strip() else ""
+        if ident and ident not in export_names:
+            export_names.append(ident)
+
+    summary_val = _yaml_quote(doc) if doc else _yaml_quote(f"待补全：{mod_id} 模块职责摘要")
 
     sym_lines = (
         "\n".join(f"- `{s}`" for s in symbols[:30])
@@ -223,13 +237,22 @@ def render_reversed_module_md(
 
     summary_hint = f"- 源码摘要：{doc}\n" if doc else ""
 
-    return (
-        f"# {mod_id}\n\n"
-        f"- **对应代码文件**：{rel_paths}（{lines_cnt} 行）\n"
-        f"- **所属域**：`{domain}`\n"
-        f"- **逆向状态**：`[AUTO-SCANNED]`\n"
-        f"- **依赖（depends_on）**：{deps_str}\n"
-        f"- **被谁依赖（used_by）**：{used_by_str}\n\n"
+    fm_lines = [
+        "---",
+        f"id: {mod_id}",
+        f"code_dir: {code_dir}",
+        f"files: [{', '.join(file_names)}]",
+        f"depends_on: [{', '.join(deps)}]",
+        f"used_by: [{', '.join(used_by)}]",
+        f"exports: [{', '.join(export_names)}]",
+        "status: auto-scanned",
+        f"summary: {summary_val}",
+        "---",
+    ]
+
+    body = (
+        f"\n# {mod_id}\n\n"
+        f"- **代码行数**：{lines_cnt} 行\n\n"
         "## 1. 静态提取的公开符号\n"
         f"{sym_lines}\n\n"
         "## 2. 业务职责与核心逻辑\n"
@@ -238,9 +261,9 @@ def render_reversed_module_md(
         "- （待 Agent 阅读源码后补全）说明本文件的核心职责、输入输出与关键数据流。\n\n"
         "## 3. 功能边界与历史坑点\n"
         "- **只负责**：（待补全）\n"
-        "- **禁止做 / 改动注意**：改动本文件会影响上游模块："
-        f"{used_by_str}。\n"
+        f"- **禁止做 / 改动注意**：改动本文件会影响上游模块：{used_by_str}。\n"
     )
+    return "\n".join(fm_lines) + body
 
 
 def render_reversed_skill_md(
@@ -265,7 +288,7 @@ def render_reversed_skill_md(
     lines = [
         "---",
         f"name: {slug}-meta-skill",
-        f"description: {project_name} 逆向生成的 MetaSkill 架构总纲（文字描述版），与 {code_root_rel}/ 严格 1:1 同构。",
+        f"description: {project_name} 逆向生成的 MetaSkill 架构总纲（文字描述版），与 {code_root_rel}/ 严格同构。",
         f"code_root: {code_root_rel}",
         "skill_root: .meta-skill",
         "ignored_paths: tests, scripts, docs",
@@ -274,7 +297,7 @@ def render_reversed_skill_md(
         f"# {project_name} · MetaSkill 逆向架构总纲",
         "",
         "## 1. 老项目静态体检报告",
-        f"- **纳管文件数**：{len(deps_map)} 个（共 {total_lines} 行代码）",
+        f"- **纳管模块数**：{len(deps_map)} 个（共 {total_lines} 行代码）",
         f"- **循环依赖**：{len(cycles)} 处" + ("（健康）" if not cycles else "（需重点关注）"),
     ]
     for cyc in cycles:
@@ -291,7 +314,7 @@ def render_reversed_skill_md(
     lines.extend([
         "",
         "## 2. 自底向上阅读与逆向顺序（拓扑层级）",
-        "建议按以下层级从底层基础模块向上阅读源码并补全各 `.md` 的业务语义：",
+        "建议按以下层级从底层基础模块向上阅读源码，补全各 `.md` 语义后将 frontmatter 中 `status` 改为 `verified`：",
     ])
     for idx, layer in enumerate(layers):
         preview = "、".join(f"`{m}`" for m in layer[:15])
@@ -332,8 +355,10 @@ def report_progress(project_root: Path, workspace: str | None = None) -> int:
         if rel.parts[0] in {"flows", "_templates", "templates"}:
             continue
         total += 1
+        fm = parse_module_frontmatter(md) or {}
+        status = str(fm.get("status", "")).strip().lower()
         text = md.read_text(encoding="utf-8", errors="ignore")
-        if TODO_MARKER in text or "[AUTO-SCANNED]" in text:
+        if status != "verified" or TODO_MARKER in text:
             pending.append(rel.with_suffix("").as_posix())
 
     done = total - len(pending)
@@ -397,8 +422,8 @@ def reverse_project(
             mod_md.write_text(
                 render_reversed_module_md(
                     mod_id=mod_id,
+                    code_root_rel=code_root_rel,
                     code_paths=paths,
-                    project_root=project_root,
                     deps=deps_map[mod_id],
                     used_by=used_by_map[mod_id],
                     facts=facts_map[mod_id],
@@ -427,9 +452,9 @@ def reverse_project(
     ws_note = f" [workspace={workspace}]" if workspace else ""
     print(
         f"MetaSkill reverse scan complete{ws_note} at {project_root}\n"
-        f"  - Files reversed : {len(discovered)} ({written} .md written)\n"
-        f"  - Topo layers    : {len(layers)} layer(s), {len(cyclic_nodes)} node(s) in cycles\n"
-        f"  - Cycles found   : {len(cycles)}"
+        f"  - Modules reversed : {len(discovered)} ({written} .md written)\n"
+        f"  - Topo layers      : {len(layers)} layer(s), {len(cyclic_nodes)} node(s) in cycles\n"
+        f"  - Cycles found     : {len(cycles)}"
     )
     if scan_errors:
         print("  - Warnings during scan:")
@@ -440,7 +465,7 @@ def reverse_project(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Reverse-engineer a legacy codebase into a rich 1:1 .meta-skill/ architecture guide."
+        description="Reverse-engineer a legacy codebase into a Frontmatter-contracted .meta-skill/ guide."
     )
     parser.add_argument("project_dir", type=Path, help="Target legacy project directory")
     parser.add_argument("--name", default=None, help="Human-readable project name")
