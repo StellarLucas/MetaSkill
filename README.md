@@ -137,3 +137,17 @@ python3 -m unittest discover -s tests -v
 - `templates/`：起步三件套模板（`SKILL.md`、`module.md`、`flow.md`）。
 - `examples/mini-shop/`：包含 `.meta-skill/` 与 `src/` 的最小可运行同构示例。
 - `tests/test_metaskill.py`：覆盖正向、防藏代码、老项目逆向、多工作区 Monorepo、伴生文件、主流多语言与千级模块性能的自动化测试。
+
+---
+
+## 关注与交流
+
+如果你对 **AI 编程工程化、Vibe Coding 结构治理、多智能体工作流实战** 感兴趣，欢迎扫码关注微信公众号 **「埃隆科技」**，持续分享 MetaSkill 迭代更新与一线真实项目的踩坑复盘：
+
+<p align="center">
+  <img src="assets/wechat_qrcode.jpg" alt="关注公众号：埃隆科技" width="220" />
+</p>
+<p align="center">
+  <strong>微信扫码关注「埃隆科技」</strong><br />
+  觉得项目有帮助的话，欢迎顺手点个 ⭐ Star 或提 Issue 一起完善！
+</p>
